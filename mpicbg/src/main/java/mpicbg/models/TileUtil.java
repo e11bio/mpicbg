@@ -184,6 +184,7 @@ public class TileUtil
 			final List<Tile<?>> freeTiles = new ArrayList<>(tiles.size() - fixedTiles.size());
 			for (final Tile<?> t : tiles) {
 				if (fixedTiles.contains(t)) continue;
+				if (t.getMatches().isEmpty()) continue;
 				freeTiles.add(t);
 			}
 			Collections.shuffle(freeTiles);
@@ -245,7 +246,7 @@ public class TileUtil
 
 			final long t3 = System.currentTimeMillis();
 
-			System.out.println("Concurrent tile optimization loop took " + (t3 - t2) + " ms, total took " + (t3 - t0) + " ms");
+			System.out.println("Concurrent tile optimization: " + i + " iterations in " + (t3 - t2) + " ms (" + (i > 0 ? (t3 - t2) / i : 0) + " ms/iter), total took " + (t3 - t0) + " ms");
 
 		} finally {
 			executor.shutdownNow();
