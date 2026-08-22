@@ -42,6 +42,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
@@ -75,7 +76,12 @@ public class Tile< M extends Model< M > > implements Serializable
 	 * {@link PointMatch#getP1() p1} and {@link PointMatch#getP1() p1} have the
 	 * same world coordinates for all {@link PointMatch PointMatches}.
 	 */
-	final protected Set< PointMatch > matches = new HashSet< PointMatch >();
+	/**
+	 * Insertion-ordered: {@link Model#fit} sums over these, and floating point addition is
+	 * not associative, so a {@link HashSet}'s identity-hash order moves the fitted model in
+	 * its last bits from run to run. Whoever adds the matches decides the order.
+	 */
+	final protected Set< PointMatch > matches = new LinkedHashSet< PointMatch >();
 	final public Set< PointMatch > getMatches(){ return matches; }
 
 	/**
