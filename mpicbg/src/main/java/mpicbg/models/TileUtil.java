@@ -45,7 +45,9 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -140,6 +142,23 @@ public class TileUtil
 		};
 	}
 
+	/**
+	 * Seed for the per-iteration shuffle of the free tiles, overridable with
+	 * -Dmpicbg.models.TileUtil.seed=&lt;long&gt;.
+	 *
+	 * The optimizer applies the tiles in a random order every iteration, so the solution it
+	 * lands on depends on that order. Seeding it makes the order reproducible, and changing
+	 * the seed re-draws it deliberately (useful to test whether a poor solve is the data or
+	 * the draw). This alone does not make the result reproducible: with more than one thread
+	 * the tiles are applied by a work-stealing pool, so the schedule still varies per run.
+	 */
+	static public final String SEED_PROPERTY = "mpicbg.models.TileUtil.seed";
+
+	static public long defaultSeed() {
+
+		return Long.getLong(SEED_PROPERTY, 69997L);
+	}
+
 	static public void optimizeConcurrently(
 			final ErrorStatistic observer,
 			final double maxAllowedError,
@@ -175,6 +194,32 @@ public class TileUtil
 			final int nThreads,
 			final boolean verbose) {
 
+		optimizeConcurrently(observer,
+							 maxAllowedError,
+							 maxIterations,
+							 maxPlateauwidth,
+							 damp,
+							 tc,
+							 tiles,
+							 fixedTiles,
+							 nThreads,
+							 verbose,
+							 defaultSeed());
+	}
+
+	static public void optimizeConcurrently(
+			final ErrorStatistic observer,
+			final double maxAllowedError,
+			final int maxIterations,
+			final int maxPlateauwidth,
+			final double damp,
+			final TileConfiguration tc,
+			final Set<Tile<?>> tiles,
+			final Set<Tile<?>> fixedTiles,
+			final int nThreads,
+			final boolean verbose,
+			final long seed) {
+
 		// only ThreadPoolExecutors know how many threads are currently running
 		final ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(nThreads);
 
@@ -187,7 +232,9 @@ public class TileUtil
 				if (t.getMatches().isEmpty()) continue;
 				freeTiles.add(t);
 			}
-			Collections.shuffle(freeTiles);
+			sortDeterministically(freeTiles);
+			final Random rnd = new Random(seed);
+			Collections.shuffle(freeTiles, rnd);
 
 			final long t1 = System.currentTimeMillis();
 			System.out.println("Shuffling took " + (t1 - t0) + " ms");
@@ -203,7 +250,7 @@ public class TileUtil
 			final Set<Tile<?>> executingTiles = ConcurrentHashMap.newKeySet();
 
 			while (proceed) {
-				Collections.shuffle(freeTiles);
+				Collections.shuffle(freeTiles, rnd);
 				final Deque<Tile<?>> pending = new ConcurrentLinkedDeque<>(freeTiles);
 				final List<Future<Void>> tasks = new ArrayList<>(nThreads);
 
@@ -251,6 +298,38 @@ public class TileUtil
 		} finally {
 			executor.shutdownNow();
 		}
+	}
+
+	/**
+	 * Order the free tiles by the (fixed) local coordinates of their {@link PointMatch}es.
+	 *
+	 * They arrive in the iteration order of a {@link java.util.HashSet}, which follows
+	 * identity hash codes and therefore differs from run to run; seeding the shuffle only
+	 * makes the permutation reproducible, not the list it permutes. All tile models are
+	 * identical at this point, so their point matches are the only stable identity available.
+	 */
+	static void sortDeterministically(final List<Tile<?>> tiles) {
+
+		final HashMap<Tile<?>, double[]> keys = new HashMap<>();
+
+		for (final Tile<?> t : tiles) {
+			double[] min = null;
+			for (final PointMatch pm : t.getMatches())
+				if (min == null || compare(pm.getP1().getL(), min) < 0)
+					min = pm.getP1().getL();
+			keys.put(t, min);
+		}
+
+		tiles.sort((a, b) -> compare(keys.get(a), keys.get(b)));
+	}
+
+	private static int compare(final double[] a, final double[] b) {
+
+		for (int d = 0; d < Math.min(a.length, b.length); ++d) {
+			final int c = Double.compare(a[d], b[d]);
+			if (c != 0) return c;
+		}
+		return 0;
 	}
 
 	private static Void fitAndApplyWorker(

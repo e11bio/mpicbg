@@ -153,6 +153,7 @@ public class TileConfiguration implements Serializable
 	 */
 	protected void apply(final ThreadPoolExecutor executor) {
 		final List<Tile<?>> allTiles = new ArrayList<>(tiles);
+		TileUtil.sortDeterministically(allTiles);
 		final int nTiles = allTiles.size();
 		final int nThreads = executor.getMaximumPoolSize();
 		final int tilesPerThread = nTiles / nThreads + (nTiles % nThreads == 0 ? 0 : 1);
@@ -208,7 +209,11 @@ public class TileConfiguration implements Serializable
 	 * a given {@link ThreadPoolExecutor}.
 	 */
 	protected void updateErrors(final ThreadPoolExecutor executor) {
+		// the errors are summed in list order, and floating-point summation is not
+		// associative, so an unordered list makes the reported error - and with it the
+		// plateau test that ends the optimization - differ in its last bits per run
 		final List<Tile<?>> allTiles = new ArrayList<>(tiles);
+		TileUtil.sortDeterministically(allTiles);
 		final int nTiles = allTiles.size();
 		final int nThreads = executor.getMaximumPoolSize();
 		final int tilesPerThread = nTiles / nThreads + (nTiles % nThreads == 0 ? 0 : 1);
@@ -536,17 +541,23 @@ A:				for ( final Tile< ? > t : tiles )
 		final ArrayList< Tile< ? > > unAlignedTiles = new ArrayList< Tile< ? > >();
 		final ArrayList< Tile< ? > > alignedTiles = new ArrayList< Tile< ? > >();
 
+		// each tile is pre-aligned against the first reference tile that reaches it, so the
+		// order the tiles are visited in decides the result; getTiles() is a HashSet, whose
+		// order follows identity hash codes and therefore differs from run to run
+		final ArrayList< Tile< ? > > sortedTiles = new ArrayList< Tile< ? > >( this.getTiles() );
+		TileUtil.sortDeterministically( sortedTiles );
+
 		// if no tile is fixed, take another */
 		if ( getFixedTiles().size() == 0 )
 		{
-			final Iterator< Tile< ? > > it = this.getTiles().iterator();
+			final Iterator< Tile< ? > > it = sortedTiles.iterator();
 			alignedTiles.add( it.next() );
 			while ( it.hasNext() )
 				unAlignedTiles.add( it.next() );
 		}
 		else
 		{
-			for ( final Tile< ? > tile : this.getTiles() )
+			for ( final Tile< ? > tile : sortedTiles )
 			{
 				if ( this.getFixedTiles().contains( tile ) )
 					alignedTiles.add( tile );
