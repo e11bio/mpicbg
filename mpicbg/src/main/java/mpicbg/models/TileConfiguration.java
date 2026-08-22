@@ -160,7 +160,7 @@ public class TileConfiguration implements Serializable
 	 */
 	protected void apply()
 	{
-		for ( final Tile< ? > t : tiles )
+		for ( final Tile< ? > t : sortedTiles() )
 			t.apply();
 	}
 
@@ -208,7 +208,7 @@ public class TileConfiguration implements Serializable
 		double cd = 0.0;
 		minError = Double.MAX_VALUE;
 		maxError = 0.0;
-		for ( final Tile< ? > t : tiles )
+		for ( final Tile< ? > t : sortedTiles() )
 		{
 			t.updateCost();
 			final double d = t.getDistance();
@@ -281,7 +281,7 @@ public class TileConfiguration implements Serializable
 		double cd = 0.0;
 		minError = Double.MAX_VALUE;
 		maxError = 0.0;
-		for ( final Tile< ? > t : tiles )
+		for ( final Tile< ? > t : sortedTiles() )
 		{
 			t.update();
 			final double d = t.getDistance();
@@ -346,7 +346,10 @@ public class TileConfiguration implements Serializable
 
 		while ( proceed )
 		{
-			for ( final Tile< ? > tile : tiles )
+			// the tiles are applied one after the other, each seeing what the previous ones
+			// did, so the order decides the result - and getTiles() is a HashSet, whose
+			// order follows identity hash codes and differs from run to run
+			for ( final Tile< ? > tile : sortedTiles() )
 			{
 				if ( fixedTiles.contains( tile ) ) continue;
 				tile.fitModel();
