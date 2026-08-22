@@ -159,6 +159,31 @@ public class TileUtil
 		return Long.getLong(SEED_PROPERTY, 69997L);
 	}
 
+	/**
+	 * How a sweep applies the free tiles, overridable with
+	 * -Dmpicbg.models.TileUtil.schedule=&lt;workstealing|colored&gt;.
+	 *
+	 * {@link #SCHEDULE_WORK_STEALING} (the default) hands the tiles to a work-stealing
+	 * pool, deferring a tile whose neighbour is being processed. It is fast, but which
+	 * thread gets which tile depends on timing, so the sweep order - and with it the
+	 * solution the optimizer lands on - varies from run to run.
+	 *
+	 * {@link #SCHEDULE_COLORED} instead pre-partitions the tiles into classes of mutually
+	 * unconnected tiles ({@link #colorClasses}) and applies one class at a time. Tiles
+	 * within a class share no {@link PointMatch}, so their order does not matter and the
+	 * result no longer depends on the schedule.
+	 */
+	static public final String SCHEDULE_PROPERTY = "mpicbg.models.TileUtil.schedule";
+
+	static public final String SCHEDULE_WORK_STEALING = "workstealing";
+
+	static public final String SCHEDULE_COLORED = "colored";
+
+	static public String defaultSchedule() {
+
+		return System.getProperty(SCHEDULE_PROPERTY, SCHEDULE_WORK_STEALING);
+	}
+
 	static public void optimizeConcurrently(
 			final ErrorStatistic observer,
 			final double maxAllowedError,
@@ -219,6 +244,11 @@ public class TileUtil
 			final int nThreads,
 			final boolean verbose,
 			final long seed) {
+
+		if (SCHEDULE_COLORED.equals(defaultSchedule())) {
+			optimizeColored(observer, maxAllowedError, maxIterations, maxPlateauwidth, damp, tc, tiles, fixedTiles, nThreads, verbose);
+			return;
+		}
 
 		// only ThreadPoolExecutors know how many threads are currently running
 		final ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(nThreads);
@@ -297,6 +327,164 @@ public class TileUtil
 
 		} finally {
 			executor.shutdownNow();
+		}
+	}
+
+	/**
+	 * Deterministic variant of {@link #optimizeConcurrently}: the free tiles are partitioned
+	 * into classes of mutually unconnected tiles and applied one class at a time.
+	 *
+	 * A {@link Tile#apply(double)} writes the world coordinates of that tile's own points,
+	 * and {@link Tile#fitModel()} reads the points of its connected tiles, so two tiles may
+	 * only be applied concurrently if they are not connected - which is exactly what a class
+	 * guarantees. The order within a class therefore cannot affect the result, and the class
+	 * order is fixed, so the whole sweep is independent of thread scheduling. Fixed tiles are
+	 * never applied and so never conflict.
+	 *
+	 * Convergence is tested exactly as in {@link #optimizeConcurrently}.
+	 */
+	static public void optimizeColored(
+			final ErrorStatistic observer,
+			final double maxAllowedError,
+			final int maxIterations,
+			final int maxPlateauwidth,
+			final double damp,
+			final TileConfiguration tc,
+			final Set<Tile<?>> tiles,
+			final Set<Tile<?>> fixedTiles,
+			final int nThreads,
+			final boolean verbose) {
+
+		final ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(nThreads);
+
+		try {
+			final long t0 = System.currentTimeMillis();
+
+			final List<Tile<?>> freeTiles = new ArrayList<>(tiles.size() - fixedTiles.size());
+			for (final Tile<?> t : tiles) {
+				if (fixedTiles.contains(t)) continue;
+				if (t.getMatches().isEmpty()) continue;
+				freeTiles.add(t);
+			}
+			sortDeterministically(freeTiles);
+
+			final List<List<Tile<?>>> classes = colorClasses(freeTiles);
+
+			final long t1 = System.currentTimeMillis();
+			System.out.println("Coloring " + freeTiles.size() + " tiles into " + classes.size() + " classes took " + (t1 - t0) + " ms");
+
+			/* initialize the configuration with the current model of each tile */
+			tc.apply(executor);
+
+			final long t2 = System.currentTimeMillis();
+			System.out.println("First apply took " + (t2 - t1) + " ms");
+
+			int i = 0;
+			boolean proceed = i < maxIterations;
+
+			while (proceed) {
+				for (final List<Tile<?>> tilesOfColor : classes)
+					applyConcurrently(tilesOfColor, damp, executor, nThreads);
+
+				tc.updateErrors(executor);
+				observer.add(tc.getError());
+
+				if (verbose) {
+					IJ.log(i + ": " + tc.getError() + " " + observer.max);
+				}
+
+				if (i > maxPlateauwidth) {
+					proceed = tc.getError() > maxAllowedError;
+
+					int d = maxPlateauwidth;
+					while (!proceed && d >= 1) {
+						try {
+							proceed = Math.abs(observer.getWideSlope(d)) > 0.0001;
+						} catch (final Exception e) {
+							e.printStackTrace();
+						}
+						d /= 2;
+					}
+				}
+
+				proceed &= ++i < maxIterations;
+			}
+
+			final long t3 = System.currentTimeMillis();
+
+			System.out.println("Colored tile optimization: " + i + " iterations in " + (t3 - t2) + " ms (" + (i > 0 ? (t3 - t2) / i : 0) + " ms/iter), total took " + (t3 - t0) + " ms");
+
+		} finally {
+			executor.shutdownNow();
+		}
+	}
+
+	/**
+	 * Partition tiles into classes such that no class holds two connected tiles.
+	 *
+	 * Greedy: each tile takes the lowest class that none of its neighbours has taken yet,
+	 * which needs at most (max degree + 1) classes - about nine for a tile grid, so the
+	 * classes stay large enough to keep a pool busy. Deterministic for a given input order,
+	 * so pass a list that is itself deterministic ({@link #sortDeterministically}).
+	 */
+	static List<List<Tile<?>>> colorClasses(final List<Tile<?>> tiles) {
+
+		final HashMap<Tile<?>, Integer> colorOf = new HashMap<>();
+		final List<List<Tile<?>>> classes = new ArrayList<>();
+
+		for (final Tile<?> tile : tiles) {
+			final Set<Integer> used = new HashSet<>();
+			for (final Tile<?> connected : tile.getConnectedTiles()) {
+				final Integer color = colorOf.get(connected);
+				if (color != null)
+					used.add(color);
+			}
+
+			int color = 0;
+			while (used.contains(color))
+				++color;
+
+			colorOf.put(tile, color);
+			while (classes.size() <= color)
+				classes.add(new ArrayList<>());
+			classes.get(color).add(tile);
+		}
+
+		return classes;
+	}
+
+	/** Fit and apply every tile of one class in parallel; they are unconnected, so the order does not matter. */
+	private static void applyConcurrently(
+			final List<Tile<?>> tilesOfColor,
+			final double damp,
+			final ThreadPoolExecutor executor,
+			final int nThreads) {
+
+		final int n = tilesOfColor.size();
+		final int tilesPerThread = n / nThreads + (n % nThreads == 0 ? 0 : 1);
+		final List<Future<Void>> tasks = new ArrayList<>(nThreads);
+
+		for (int j = 0; j < nThreads; j++) {
+			final int start = j * tilesPerThread;
+			final int end = Math.min((j + 1) * tilesPerThread, n);
+			if (start >= end) break;
+
+			tasks.add(executor.submit(() -> {
+				for (int k = start; k < end; ++k) {
+					final Tile<?> tile = tilesOfColor.get(k);
+					tile.fitModel();
+					tile.apply(damp);
+				}
+				return null;
+			}));
+		}
+
+		for (final Future<Void> task : tasks) {
+			try {
+				task.get();
+			} catch (final InterruptedException | ExecutionException e) {
+				throw new RuntimeException(e);
+			}
 		}
 	}
 
