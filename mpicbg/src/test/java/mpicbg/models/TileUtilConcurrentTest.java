@@ -24,7 +24,9 @@ package mpicbg.models;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -103,5 +105,35 @@ public class TileUtilConcurrentTest
 					tc.getFixedTiles(),
 					4 );
 		} );
+	}
+
+	/**
+	 * A tile without point matches has no sort key, and sorting the tiles must not trip
+	 * over that: a fixed tile that never matched anything reaches the sort through
+	 * TileConfiguration.apply/updateErrors/preAlign.
+	 */
+	@Test
+	void tilesWithoutMatchesCanBeSorted()
+	{
+		final TileConfiguration tc = new TileConfiguration();
+
+		final Tile< TranslationModel2D > t1 = new Tile<>( new TranslationModel2D() );
+		final Tile< TranslationModel2D > t2 = new Tile<>( new TranslationModel2D() );
+		final Tile< TranslationModel2D > tDisconnected = new Tile<>( new TranslationModel2D() );
+
+		t1.connect( t2, Arrays.asList(
+				new PointMatch( new Point( new double[] { 0, 0 } ), new Point( new double[] { 1, 0 } ) ),
+				new PointMatch( new Point( new double[] { 10, 0 } ), new Point( new double[] { 11, 0 } ) )
+		) );
+
+		tc.addTile( t1 );
+		tc.addTile( t2 );
+		tc.addTile( tDisconnected );
+
+		final List< Tile< ? > > tiles = new ArrayList<>( tc.getTiles() );
+		TileUtil.sortDeterministically( tiles );
+
+		assertEquals( 3, tiles.size() );
+		assertSame( tDisconnected, tiles.get( tiles.size() - 1 ), "a tile without matches sorts last" );
 	}
 }
