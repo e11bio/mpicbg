@@ -307,6 +307,7 @@ public class TileUtil
 	 * identity hash codes and therefore differs from run to run; seeding the shuffle only
 	 * makes the permutation reproducible, not the list it permutes. All tile models are
 	 * identical at this point, so their point matches are the only stable identity available.
+	 * Tiles without matches have no key and go last; they are never applied.
 	 */
 	static void sortDeterministically(final List<Tile<?>> tiles) {
 
@@ -324,6 +325,11 @@ public class TileUtil
 	}
 
 	private static int compare(final double[] a, final double[] b) {
+
+		// a tile without point matches has no key; it is never applied and contributes
+		// nothing to the error, so sort those last and leave the others' order untouched
+		if (a == null || b == null)
+			return a == null ? (b == null ? 0 : 1) : -1;
 
 		for (int d = 0; d < Math.min(a.length, b.length); ++d) {
 			final int c = Double.compare(a[d], b[d]);
