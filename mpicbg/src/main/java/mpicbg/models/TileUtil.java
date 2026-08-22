@@ -55,6 +55,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  *
@@ -453,7 +454,17 @@ public class TileUtil
 		return classes;
 	}
 
-	/** Fit and apply every tile of one class in parallel; they are unconnected, so the order does not matter. */
+	/**
+	 * Fit and apply every tile of one class in parallel.
+	 *
+	 * The tiles of a class are unconnected, so neither the order they are applied in nor
+	 * the way they are handed to threads can affect the result - which lets the workers
+	 * take the next tile whenever they are free, instead of being given a fixed slice each.
+	 * Tiles differ in how many point matches they carry, so fixed slices finish at
+	 * different times, and a slice-per-thread split also idles part of the pool whenever a
+	 * class holds fewer tiles than the split's rounding assumes (80 tiles over 64 threads
+	 * became 40 slices of two, leaving 24 threads with nothing to do).
+	 */
 	private static void applyConcurrently(
 			final List<Tile<?>> tilesOfColor,
 			final double damp,
@@ -461,16 +472,13 @@ public class TileUtil
 			final int nThreads) {
 
 		final int n = tilesOfColor.size();
-		final int tilesPerThread = n / nThreads + (n % nThreads == 0 ? 0 : 1);
-		final List<Future<Void>> tasks = new ArrayList<>(nThreads);
+		final AtomicInteger nextTile = new AtomicInteger();
+		final int nTasks = Math.min(nThreads, n);
+		final List<Future<Void>> tasks = new ArrayList<>(nTasks);
 
-		for (int j = 0; j < nThreads; j++) {
-			final int start = j * tilesPerThread;
-			final int end = Math.min((j + 1) * tilesPerThread, n);
-			if (start >= end) break;
-
+		for (int j = 0; j < nTasks; j++) {
 			tasks.add(executor.submit(() -> {
-				for (int k = start; k < end; ++k) {
+				for (int k = nextTile.getAndIncrement(); k < n; k = nextTile.getAndIncrement()) {
 					final Tile<?> tile = tilesOfColor.get(k);
 					tile.fitModel();
 					tile.apply(damp);
