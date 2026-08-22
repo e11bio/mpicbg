@@ -72,6 +72,23 @@ public class TileConfiguration implements Serializable
 	final protected HashSet< Tile< ? > > tiles = new HashSet< Tile< ? > >();
 	final public HashSet< Tile< ? > > getTiles(){ return tiles; }
 
+	/**
+	 * {@link #tiles} in a stable order, cached (the sort key of a {@link Tile} cannot change:
+	 * it is built from the local coordinates of its {@link PointMatch}es).
+	 */
+	private List< Tile< ? > > sortedTiles = null;
+
+	List< Tile< ? > > sortedTiles()
+	{
+		if ( sortedTiles == null )
+		{
+			final ArrayList< Tile< ? > > sorted = new ArrayList< Tile< ? > >( tiles );
+			TileUtil.sortDeterministically( sorted );
+			sortedTiles = sorted;
+		}
+		return sortedTiles;
+	}
+
 	final protected HashSet< Tile< ? > > fixedTiles = new HashSet< Tile< ? > >();
 	final public HashSet< Tile< ? > > getFixedTiles(){ return fixedTiles; }
 
@@ -100,6 +117,7 @@ public class TileConfiguration implements Serializable
 	 */
 	public void clear()
 	{
+		sortedTiles = null;
 		tiles.clear();
 		fixedTiles.clear();
 
@@ -113,21 +131,21 @@ public class TileConfiguration implements Serializable
 	 *
 	 * @param t
 	 */
-	public void addTile( final Tile< ? > t ){ tiles.add( t ); }
+	public void addTile( final Tile< ? > t ){ sortedTiles = null; tiles.add( t ); }
 
 	/**
 	 * Add a {@link Collection} of {@link Tile Tiles}.
 	 *
 	 * @param t
 	 */
-	public void addTiles( final Collection< ? extends Tile< ? > > t ){ tiles.addAll( t ); }
+	public void addTiles( final Collection< ? extends Tile< ? > > t ){ sortedTiles = null; tiles.addAll( t ); }
 
 	/**
 	 * Add all {@link Tile Tiles} of another {@link TileConfiguration}.
 	 *
 	 * @param t
 	 */
-	public void addTiles( final TileConfiguration t ){ tiles.addAll( t.tiles ); }
+	public void addTiles( final TileConfiguration t ){ sortedTiles = null; tiles.addAll( t.tiles ); }
 
 	/**
 	 * Fix a single {@link Tile}.
@@ -152,8 +170,7 @@ public class TileConfiguration implements Serializable
 	 * {@link ThreadPoolExecutor}.
 	 */
 	protected void apply(final ThreadPoolExecutor executor) {
-		final List<Tile<?>> allTiles = new ArrayList<>(tiles);
-		TileUtil.sortDeterministically(allTiles);
+		final List<Tile<?>> allTiles = sortedTiles();
 		final int nTiles = allTiles.size();
 		final int nThreads = executor.getMaximumPoolSize();
 		final int tilesPerThread = nTiles / nThreads + (nTiles % nThreads == 0 ? 0 : 1);
@@ -212,8 +229,7 @@ public class TileConfiguration implements Serializable
 		// the errors are summed in list order, and floating-point summation is not
 		// associative, so an unordered list makes the reported error - and with it the
 		// plateau test that ends the optimization - differ in its last bits per run
-		final List<Tile<?>> allTiles = new ArrayList<>(tiles);
-		TileUtil.sortDeterministically(allTiles);
+		final List<Tile<?>> allTiles = sortedTiles();
 		final int nTiles = allTiles.size();
 		final int nThreads = executor.getMaximumPoolSize();
 		final int tilesPerThread = nTiles / nThreads + (nTiles % nThreads == 0 ? 0 : 1);
@@ -544,20 +560,19 @@ A:				for ( final Tile< ? > t : tiles )
 		// each tile is pre-aligned against the first reference tile that reaches it, so the
 		// order the tiles are visited in decides the result; getTiles() is a HashSet, whose
 		// order follows identity hash codes and therefore differs from run to run
-		final ArrayList< Tile< ? > > sortedTiles = new ArrayList< Tile< ? > >( this.getTiles() );
-		TileUtil.sortDeterministically( sortedTiles );
+		final List< Tile< ? > > sorted = sortedTiles();
 
 		// if no tile is fixed, take another */
 		if ( getFixedTiles().size() == 0 )
 		{
-			final Iterator< Tile< ? > > it = sortedTiles.iterator();
+			final Iterator< Tile< ? > > it = sorted.iterator();
 			alignedTiles.add( it.next() );
 			while ( it.hasNext() )
 				unAlignedTiles.add( it.next() );
 		}
 		else
 		{
-			for ( final Tile< ? > tile : sortedTiles )
+			for ( final Tile< ? > tile : sorted )
 			{
 				if ( this.getFixedTiles().contains( tile ) )
 					alignedTiles.add( tile );
