@@ -81,7 +81,7 @@ public class Tile< M extends Model< M > > implements Serializable
 	 * not associative, so a {@link HashSet}'s identity-hash order moves the fitted model in
 	 * its last bits from run to run. Whoever adds the matches decides the order.
 	 */
-	final protected Set< PointMatch > matches = new LinkedHashSet< PointMatch >();
+	final protected Set< PointMatch > matches = new HashSet< PointMatch >();
 	final public Set< PointMatch > getMatches(){ return matches; }
 
 	/**
