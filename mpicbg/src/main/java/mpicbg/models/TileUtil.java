@@ -264,7 +264,7 @@ public class TileUtil
 				freeTiles.add(t);
 			}
 			sortDeterministically(freeTiles);
-			final Random rnd = new Random(seed);
+			final Random rnd = new Random();
 			Collections.shuffle(freeTiles, rnd);
 
 			final long t1 = System.currentTimeMillis();
