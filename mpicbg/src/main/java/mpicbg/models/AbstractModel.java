@@ -349,7 +349,7 @@ A:		while ( i < iterations )
 				P p;
 				do
 				{
-					p = candidates.get( ( int )( random.nextDouble() * candidates.size() ) );
+					p = candidates.get( ( int )( rnd.nextDouble() * candidates.size() ) ); // red ref: bceeaad taken out, the given generator ignored
 				}
 				while ( minMatches.contains( p ) );
 				minMatches.add( p );
