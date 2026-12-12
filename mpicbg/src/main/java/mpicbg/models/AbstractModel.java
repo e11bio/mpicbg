@@ -306,6 +306,27 @@ public abstract class AbstractModel< M extends AbstractModel< M > > implements M
 			final int minNumInliers )
 		throws NotEnoughDataPointsException
 	{
+		return ransac( candidates, inliers, iterations, epsilon, minInlierRatio, minNumInliers, rnd );
+	}
+
+	/**
+	 * {@link #ransac(List, Collection, int, double, double, int) RANSAC}, drawing its minimal sets from the given
+	 * generator instead of the one this class shares across every model in the JVM. With the shared generator a call's
+	 * draws, and so its inliers when candidates lie near epsilon, depend on every RANSAC call the JVM made before it or
+	 * makes alongside it; with its own generator, seeded the same, a call draws the same numbers wherever it runs.
+	 *
+	 * @param random the generator the minimal sets are drawn from
+	 */
+	final public < P extends PointMatch >boolean ransac(
+			final List< P > candidates,
+			final Collection< P > inliers,
+			final int iterations,
+			final double epsilon,
+			final double minInlierRatio,
+			final int minNumInliers,
+			final Random random )
+		throws NotEnoughDataPointsException
+	{
 		if ( candidates.size() < getMinNumMatches() )
 			throw new NotEnoughDataPointsException( candidates.size() + " data points are not enough to solve the Model, at least " + getMinNumMatches() + " data points required." );
 
@@ -328,7 +349,7 @@ A:		while ( i < iterations )
 				P p;
 				do
 				{
-					p = candidates.get( ( int )( rnd.nextDouble() * candidates.size() ) );
+					p = candidates.get( ( int )( random.nextDouble() * candidates.size() ) );
 				}
 				while ( minMatches.contains( p ) );
 				minMatches.add( p );
@@ -419,6 +440,27 @@ A:		while ( i < iterations )
 			final double maxTrust )
 		throws NotEnoughDataPointsException
 	{
+		return filterRansac( candidates, inliers, iterations, maxEpsilon, minInlierRatio, minNumInliers, maxTrust, rnd );
+	}
+
+	/**
+	 * {@link #filterRansac(List, Collection, int, double, double, int, double) filterRansac}, its RANSAC drawing from
+	 * the given generator instead of the shared one: see
+	 * {@link #ransac(List, Collection, int, double, double, int, Random)}.
+	 *
+	 * @param random the generator RANSAC's minimal sets are drawn from
+	 */
+	final public < P extends PointMatch >boolean filterRansac(
+			final List< P > candidates,
+			final Collection< P > inliers,
+			final int iterations,
+			final double maxEpsilon,
+			final double minInlierRatio,
+			final int minNumInliers,
+			final double maxTrust,
+			final Random random )
+		throws NotEnoughDataPointsException
+	{
 		final ArrayList< P > temp = new ArrayList< P >();
 		if (
 				ransac(
@@ -427,7 +469,8 @@ A:		while ( i < iterations )
 						iterations,
 						maxEpsilon,
 						minInlierRatio,
-						minNumInliers ) &&
+						minNumInliers,
+						random ) &&
 				filter( temp, inliers, maxTrust, minNumInliers ) )
 			return true;
 		return false;
