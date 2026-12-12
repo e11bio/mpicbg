@@ -246,10 +246,6 @@ public class TileUtil
 			final boolean verbose,
 			final long seed) {
 
-		if (SCHEDULE_COLORED.equals(defaultSchedule())) {
-			optimizeColored(observer, maxAllowedError, maxIterations, maxPlateauwidth, damp, tc, tiles, fixedTiles, nThreads, verbose);
-			return;
-		}
 
 		// only ThreadPoolExecutors know how many threads are currently running
 		final ThreadPoolExecutor executor = (ThreadPoolExecutor) Executors.newFixedThreadPool(nThreads);
