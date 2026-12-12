@@ -24,7 +24,10 @@ package mpicbg.models;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
@@ -164,6 +167,82 @@ public class DeterminismPropertyTest
 	private static double maxAbs( final long[] a, final long[] b )
 	{
 		return DeterminismFixture.maxAbsDifference( a, b );
+	}
+
+	/**
+	 * pp-i51n4.6: RANSAC given its own generator draws what that generator gives, whatever the shared one did. On these
+	 * sets, whose true inliers lie near epsilon (noise 3.0, epsilon 5), the shared generator's state decides the inliers
+	 * (16 of 20 moved when measured); with a given generator, seeded the same, the inliers and the model must be the
+	 * same after the shared generator has been advanced by any number of draws.
+	 */
+	@Test
+	void aGivenGeneratorDecidesRansacsDrawsWhateverTheSharedOneDid() throws Exception
+	{
+		for ( long set = 2; set < 62; set += 3 ) // the noise-3.0 sets of DeterminismMeasurements.candidates
+		{
+			final DeterminismMeasurements.Filtered reference = filterRansacOn( set, 0, new Random( 4242 + set ) );
+			for ( final int advance : new int[] { 1, 10, 1000 } )
+			{
+				final DeterminismMeasurements.Filtered after = filterRansacOn( set, advance, new Random( 4242 + set ) );
+				assertEquals( reference.found, after.found, "set " + set + ": RANSAC with its own generator found a model in one state of the shared generator and not in another" );
+				assertEquals( reference.inliers, after.inliers, "set " + set + ": RANSAC with its own generator gave other inliers after the shared generator advanced " + advance + " draws" );
+				assertArrayEquals( reference.model, after.model, "set " + set + ": RANSAC with its own generator gave another model after the shared generator advanced " + advance + " draws" );
+			}
+		}
+	}
+
+	/**
+	 * pp-i51n4.6: the old signatures still draw from the shared generator, exactly as the new overload draws from a
+	 * generator in the same state: the same inliers and model, and both generators left in the same state.
+	 */
+	@Test
+	void theOldSignaturesStillDrawFromTheSharedGenerator() throws Exception
+	{
+		for ( long set = 0; set < 30; ++set )
+		{
+			AbstractModel.rnd.setSeed( 4242 + set );
+			final DeterminismMeasurements.Filtered shared = filterRansacOn( set, 0, null );
+			final long sharedNext = AbstractModel.rnd.nextLong();
+			final Random given = new Random( 4242 + set );
+			final DeterminismMeasurements.Filtered byGiven = filterRansacOn( set, 0, given );
+			assertEquals( shared.inliers, byGiven.inliers, "set " + set + ": the old signature no longer draws as the new one does from a generator in the same state" );
+			assertArrayEquals( shared.model, byGiven.model, "set " + set + ": the old signature no longer draws as the new one does from a generator in the same state" );
+			assertEquals( sharedNext, given.nextLong(), "set " + set + ": the old signature no longer draws as the new one does from a generator in the same state" );
+		}
+	}
+
+	/**
+	 * filterRansac on DeterminismMeasurements' candidate set {@code set} (an affine model, its settings), after
+	 * advancing the shared generator {@code advance} draws from a fresh JVM's state: through the old signature when
+	 * {@code random} is null, else through the new overload with {@code random}. The inliers as candidate indices.
+	 */
+	static DeterminismMeasurements.Filtered filterRansacOn( final long set, final int advance, final Random random ) throws Exception
+	{
+		if ( random != null )
+		{
+			AbstractModel.rnd.setSeed( 69997 );
+			for ( int i = 0; i < advance; ++i )
+				AbstractModel.rnd.nextDouble();
+		}
+		final List< PointMatch > candidates = DeterminismMeasurements.candidates( set );
+		final Map< PointMatch, Integer > index = new IdentityHashMap<>();
+		for ( int i = 0; i < candidates.size(); ++i )
+			index.put( candidates.get( i ), i );
+		final AffineModel3D model = new AffineModel3D();
+		final List< PointMatch > inliers = new ArrayList<>();
+		final DeterminismMeasurements.Filtered out = new DeterminismMeasurements.Filtered();
+		out.found = ( random == null )
+				? model.filterRansac( candidates, inliers, DeterminismMeasurements.RANSAC_ITERATIONS, DeterminismMeasurements.MAX_EPSILON,
+						DeterminismMeasurements.MIN_INLIER_RATIO, DeterminismMeasurements.MIN_NUM_INLIERS, DeterminismMeasurements.MAX_TRUST )
+				: model.filterRansac( candidates, inliers, DeterminismMeasurements.RANSAC_ITERATIONS, DeterminismMeasurements.MAX_EPSILON,
+						DeterminismMeasurements.MIN_INLIER_RATIO, DeterminismMeasurements.MIN_NUM_INLIERS, DeterminismMeasurements.MAX_TRUST, random );
+		for ( final PointMatch m : inliers )
+			out.inliers.add( index.get( m ) );
+		Collections.sort( out.inliers );
+		final double[] a = model.getMatrix( null );
+		for ( int i = 0; i < 12; ++i )
+			out.model[ i ] = Double.doubleToLongBits( a[ i ] );
+		return out;
 	}
 
 	/** Runs {@code body} with the optimizer's schedule set to {@code schedule}, restoring the property after. */
